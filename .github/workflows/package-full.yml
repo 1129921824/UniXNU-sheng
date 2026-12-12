@@ -137,6 +137,22 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      # ---- Ath12kWifi 的 deps（按 tools/source-lock.json 稀疏克隆的 Linux/FreeBSD 源
+      #      + supplicant 归档）不在仓库里。官方 package.yml 靠构建缓存或个人预取，
+      #      冷启动时会直接报 "missing source: .../drivers/Ath12kWifi/deps/linux"。
+      - name: restore Wi-Fi component sources
+        id: wifi-sources
+        uses: actions/cache/restore@v4
+        with:
+          path: device/drivers/Ath12kWifi/deps
+          key: wifi-sources-v1-${{ hashFiles('device/drivers/Ath12kWifi/tools/source-lock.json') }}
+
+      - name: fetch Wi-Fi component sources
+        working-directory: device
+        run: |
+          python3 drivers/Ath12kWifi/tools/fetch-sources.py
+          python3 drivers/Ath12kWifi/tools/fetch-sources.py --check
+
       # ---- 官方 package 的固定六步：deps / preflight / patches / build / pack / verify
       - name: package
         id: package
@@ -225,6 +241,13 @@ jobs:
             UniXNU/out/sheng/*/*/payload/payload.img
             UniXNU/out/sheng/*/*/kernel/kernel.macho
             UniXNU/out/sheng/*/*/package.manifest.json
+
+      - name: save Wi-Fi component sources
+        if: always() && steps.wifi-sources.outputs.cache-hit != 'true' && hashFiles('device/drivers/Ath12kWifi/deps/linux/.git') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: device/drivers/Ath12kWifi/deps
+          key: wifi-sources-v1-${{ hashFiles('device/drivers/Ath12kWifi/tools/source-lock.json') }}
 
       # 先压缩再上传：顺序错了会找不到 .zst
       - name: compress userdata
