@@ -195,6 +195,15 @@ jobs:
           done
           python3 drivers/Ath12kWifi/tools/fetch-sources.py --check
 
+      # 板级 preflight 只抽「移植必需」的固件；运行时还要 proprietary-files.txt 里的
+      # 4 个私有文件（触控、键盘 MCU、devauth、VPU）。官方工作流靠 .cache/firmware 缓存，
+      # 冷启动时 stage-video-firmware.py 会报 vpu30_4v.mbn 缺失。
+      - name: extract proprietary firmware
+        working-directory: device
+        run: |
+          python3 scripts/extract-files.py
+          python3 scripts/extract-files.py --check
+
       # ---- 官方 package 的固定六步：deps / preflight / patches / build / pack / verify
       - name: package
         id: package
