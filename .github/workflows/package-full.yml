@@ -150,7 +150,41 @@ jobs:
       - name: fetch Wi-Fi component sources
         working-directory: device
         run: |
-          python3 drivers/Ath12kWifi/tools/fetch-sources.py
+          # source-lock.json 把 freebsd 钉在 releng/15.1 的某个 commit，但 fetch-sources.py
+          # 用 `git clone --branch releng/15.1` 再要求 HEAD 等于该 commit。发布分支头会前进，
+          # 脚本就按设计拒绝。先按锁定 commit 建好 deps/freebsd，让它的校验直接通过。
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+
+          root = Path('drivers/Ath12kWifi')
+          lock = json.loads((root / 'tools/source-lock.json').read_text())['freebsd']
+          target = root / 'deps/freebsd'
+
+          def head():
+              return subprocess.run(['git', '-C', str(target), 'rev-parse', 'HEAD'],
+                                    capture_output=True, text=True).stdout.strip()
+
+          if (target / '.git').exists() and head() == lock['commit']:
+              print('freebsd already at the locked commit')
+          else:
+              subprocess.run(['git', 'clone', '--depth', '1', '--branch', lock['ref'],
+                              '--filter=blob:none', '--sparse', lock['url'], str(target)], check=True)
+              if head() != lock['commit']:
+                  subprocess.run(['git', '-C', str(target), 'fetch', '--depth', '1',
+                                  'origin', lock['commit']], check=True)
+                  subprocess.run(['git', '-C', str(target), 'checkout', '-q', 'FETCH_HEAD'], check=True)
+                  print('freebsd pinned to the locked commit', lock['commit'])
+          PY
+
+          # 克隆 kernel.org 的稀疏树偶尔断流，重试三次；最终以 --check 为准
+          for attempt in 1 2 3; do
+            if python3 drivers/Ath12kWifi/tools/fetch-sources.py; then
+              break
+            fi
+            echo "fetch-sources attempt $attempt failed; retrying in 10s" >&2
+            sleep 10
+          done
           python3 drivers/Ath12kWifi/tools/fetch-sources.py --check
 
       # ---- 官方 package 的固定六步：deps / preflight / patches / build / pack / verify
@@ -243,7 +277,7 @@ jobs:
             UniXNU/out/sheng/*/*/package.manifest.json
 
       - name: save Wi-Fi component sources
-        if: always() && steps.wifi-sources.outputs.cache-hit != 'true' && hashFiles('device/drivers/Ath12kWifi/deps/linux/.git') != ''
+        if: always() && steps.wifi-sources.outputs.cache-hit != 'true' && hashFiles('device/drivers/Ath12kWifi/deps/linux/.git/HEAD') != ''
         uses: actions/cache/save@v4
         with:
           path: device/drivers/Ath12kWifi/deps
