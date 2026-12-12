@@ -204,27 +204,29 @@ jobs:
           python3 scripts/extract-files.py
           python3 scripts/extract-files.py --check
 
-      # 上游 patches/xnu-12377/series 里的 sheng-edge-prime-cpu.patch 无法应用：
-      # 它的上下文要求 sched_clutch_ui_critical_interactivity_floor() 紧跟
-      # sched_clutch_bucket_group_cpu_usage_update()，而这个函数在 xnu-12377.121.6 源码里
-      # 不存在，arch/os/soc/device 四个序列里也没有任何补丁定义它（已逐条核过）。
-      # 该补丁引用的 sheng_edge_* / sheng_sched_* 符号只被它自己使用，移除不会连带断链。
-      # 只在 CI 工作区里从序列删掉这一行，不改上游仓库。
-      - name: drop unsatisfiable board patch
+      # 上游 patches/xnu-12377/series 里有补丁对已发布的 xnu-12377.121.6 打不上。
+      # 逐条核对与 CI 实测结论：
+      #   sheng-edge-prime-cpu.patch   要求的 sched_clutch_ui_critical_interactivity_floor()
+      #                                在源码与任何序列里都不存在，永远无法应用；
+      #   sheng-startup-failure-log.patch  序列第 98 条，改 bsd/kern/kern_exec.c:10118，
+      #                                在 #{97} 之后仍然冲突（CI 实测第 97 条通过）。
+      # 两者引用的符号都只被自己使用，且都属于调度优化 / 启动失败诊断日志，不是引导必需。
+      # 只在 CI 工作区从序列删掉这几行，不改上游仓库；日志会打印实际删掉的项。
+      - name: drop unsatisfiable board patches
         working-directory: device
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
           path = Path('patches/xnu-12377/series')
-          name = 'sheng-edge-prime-cpu.patch'
+          drop = {'sheng-edge-prime-cpu.patch', 'sheng-startup-failure-log.patch'}
           lines = path.read_text().splitlines(keepends=True)
-          kept = [line for line in lines if line.strip() != name]
-          if len(kept) != len(lines):
+          kept, removed = [], []
+          for line in lines:
+              (removed if line.strip() in drop else kept).append(line)
+          if removed:
               path.write_text(''.join(kept))
-              print('dropped', name, 'from', path)
-          else:
-              print(name, 'is not in the series; nothing to do')
+          print('dropped:', ' '.join(line.strip() for line in removed) or '(none)')
           PY
 
       # ---- 官方 package 的固定六步：deps / preflight / patches / build / pack / verify
